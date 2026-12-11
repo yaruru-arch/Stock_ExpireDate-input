@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>의약품·수액 재고 조사</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root { --primary: #1a73e8; --success: #188038; --bg: #f8f9fa; --card: #ffffff; --border: #dadce0; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif; }
+    body { margin: 0; padding: 0; background: var(--bg); color: #202124; }
+    header { background: var(--primary); color: #fff; padding: 14px 16px; font-size: 18px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+    .tabs { display: flex; background: #fff; border-bottom: 1px solid var(--border); }
+    .tab-btn { flex: 1; padding: 12px; border: none; background: none; font-size: 15px; font-weight: bold; color: #5f6368; cursor: pointer; }
+    .tab-btn.active { color: var(--primary); border-bottom: 3px solid var(--primary); }
+    .container { padding: 14px; max-width: 600px; margin: 0 auto; }
+    .card { background: var(--card); border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    #reader { width: 100%; border-radius: 8px; overflow: hidden; background: #000; min-height: 220px; }
+    
+    /* 자동완성 검색 드롭다운 스타일 */
+    .search-wrapper { position: relative; margin-top: 10px; }
+    .scan-controls { display: flex; gap: 8px; }
+    .autocomplete-list {
+      position: absolute; top: 100%; left: 0; right: 0; z-index: 999;
+      background: #fff; border: 1px solid var(--primary); border-top: none;
+      border-radius: 0 0 8px 8px; max-height: 240px; overflow-y: auto;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.15); display: none;
+    }
+    .autocomplete-item {
+      padding: 10px 12px; border-bottom: 1px solid #f1f3f4; cursor: pointer;
+    }
+    .autocomplete-item:last-child { border-bottom: none; }
+    .autocomplete-item:active, .autocomplete-item:hover { background: #e8f0fe; }
+    .ac-title { font-weight: bold; font-size: 14px; color: #202124; }
+    .ac-sub { font-size: 12px; color: #5f6368; margin-top: 2px; }
+    .ac-highlight { color: var(--primary); font-weight: bold; }
+
+    /* 입력 폼 */
+    .form-group { margin-bottom: 12px; position: relative; }
+    label { display: block; font-size: 13px; font-weight: bold; color: #3c4043; margin-bottom: 4px; }
+    .badge-auto { background: #e8f0fe; color: var(--primary); font-size: 11px; padding: 2px 6px; border-radius: 4px; margin-left: 4px; }
+    .badge-manual { background: #fce8e6; color: #c5221f; font-size: 11px; padding: 2px 6px; border-radius: 4px; margin-left: 4px; }
+    input, select { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 16px; }
+    input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(26,115,232,0.2); }
+    .row-2 { display: flex; gap: 10px; }
+    .row-2 > div { flex: 1; }
+    
+    /* 버튼 */
+    .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-success { background: var(--success); color: #fff; font-size: 17px; padding: 14px; }
+    .btn-outline { background: #fff; border: 1px solid var(--border); color: #3c4043; }
+    .btn-sm { padding: 8px 12px; font-size: 14px; width: auto; }
+    
+    /* 상태 알림 배너 */
+    #statusBanner { padding: 12px; border-radius: 6px; font-size: 14px; margin-bottom: 12px; display: none; font-weight: bold; line-height: 1.45; word-break: keep-all; }
+    .status-info { background: #e8f0fe; color: #1967d2; }
+    .status-warn { background: #fef7e0; color: #b06000; border: 1px solid #f9ab00; }
+    .status-ok { background: #e6f4ea; color: #137333; }
+    
+    /* 조회 테이블 */
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { background: #f1f3f4; font-weight: bold; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+
+<header>
+  <span>의약품·수액 재고 조사</span>
+  <span id="inspectorBadge" style="font-size:13px; font-weight:normal;">조사자: 미지정</span>
+</header>
+
+<div class="tabs">
+  <button class="tab-btn active" onclick="switchTab('scanTab', this)">1. 재고 스캔·입력</button>
+  <button class="tab-btn" onclick="switchTab('listTab', this)">2. 조사월별 조회</button>
+</div>
+
+<div class="container">
+  <div id="scanTab">
+    <!-- 조사자 및 마스터 동기화 상태 -->
+    <div class="card" style="padding: 10px 14px;">
+      <div class="row-2" style="align-items: center;">
+        <div>
+          <input type="text" id="inspectorName" placeholder="조사자 성명 입력" onchange="updateInspector()">
+        </div>
+        <div style="flex: 0 0 auto;">
+          <button class="btn btn-outline btn-sm" onclick="toggleCamera()" id="camToggleBtn">카메라 일시정지</button>
+        </div>
+      </div>
+      <div id="masterStatus" style="font-size: 11px; color: #5f6368; margin-top: 6px;">약품 목록 불러오는 중...</div>
+    </div>
+
+    <div id="statusBanner"></div>
+
+    <!-- 카메라 스캐너 및 실시간 후보 검색창 -->
+    <div class="card">
+      <div id="reader"></div>
+      <div class="search-wrapper">
+        <div class="scan-controls">
+          <input type="text" id="manualCodeInput" placeholder="약품명·코드 일부 입력 시 후보 표시 (예: 생리, 500)" autocomplete="off" oninput="filterDrugCandidates(this.value, 'topDropdown')" onfocus="filterDrugCandidates(this.value, 'topDropdown')">
+          <button class="btn btn-outline btn-sm" onclick="clearSearchInput()">지우기</button>
+        </div>
+        <div id="topDropdown" class="autocomplete-list"></div>
+      </div>
+    </div>
+
+    <!-- 스캔 결과 및 수량 입력 폼 -->
+    <div class="card" id="entryForm">
+      <div class="row-2">
+        <div class="form-group">
+          <label>약품코드</label>
+          <input type="text" id="drugCode" placeholder="코드 일부 입력 또는 선택" autocomplete="off" oninput="filterDrugCandidates(this.value, 'formDropdown')">
+        </div>
+        <div class="form-group">
+          <label>단위</label>
+          <input type="text" id="drugUnit" value="Bag" placeholder="Bag, Vial 등">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>약품명 <span style="font-weight:normal; color:#5f6368; font-size:11px;">(일부 입력 시 드롭다운 선택 가능)</span></label>
+        <input type="text" id="drugName" placeholder="약품명 일부 입력 시 자동완성" autocomplete="off" oninput="filterDrugCandidates(this.value, 'formDropdown')">
+        <div id="formDropdown" class="autocomplete-list"></div>
+      </div>
+
+      <div class="row-2">
+        <div class="form-group">
+          <label>제조번호 (LOT) <span id="lotBadge" class="badge-manual">확인 필요</span></label>
+          <input type="text" id="lotNumber" placeholder="라벨 제조번호 입력">
+        </div>
+        <div class="form-group">
+          <label>유효기간 <span id="expBadge" class="badge-manual">직접 대조</span></label>
+          <input type="date" id="expDate">
+        </div>
+      </div>
+
+      <div class="row-2">
+        <div class="form-group">
+          <label>재고수량 (필수)</label>
+          <input type="number" id="quantity" inputmode="numeric" placeholder="수량 입력" min="0">
+        </div>
+        <div class="form-group">
+          <label>비고</label>
+          <input type="text" id="note" placeholder="특이사항 (선택)">
+        </div>
+      </div>
+
+      <button class="btn btn-success" id="saveBtn" onclick="submitRecord()">저장 후 다음 약품 스캔</button>
+    </div>
+  </div>
+
+  <!-- 조사월별 조회 탭 -->
+  <div id="listTab" class="hidden">
+    <div class="card">
+      <div class="row-2" style="align-items: center; margin-bottom: 12px;">
+        <div>
+          <label>조회할 조사월 (YYYY-MM)</label>
+          <input type="month" id="queryMonth">
+        </div>
+        <div style="flex: 0 0 auto; padding-top: 18px;">
+          <button class="btn btn-primary btn-sm" onclick="loadMonthlyData()">조회하기</button>
+        </div>
+      </div>
+      <div id="summaryCount" style="font-size: 13px; color: #5f6368; margin-bottom: 8px;"></div>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>약품명</th>
+              <th>제조번호</th>
+              <th>유효기간</th>
+              <th>수량</th>
+            </tr>
+          </thead>
+          <tbody id="recordTableBody">
+            <tr><td colspan="4" style="text-align:center;">조회 버튼을 눌러주세요.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ▼ 아래 따옴표 안에 본인의 구글 앱스 스크립트 웹 앱 URL을 붙여넣으세요 ▼
+  const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbz-RYTHjFNAgpPJVlCI0HFBCwJvvLNbI_VZwbiXGlBVwCpioHIeU6-iVZ4na06AuY7kyw/exec";
+
+  let html5QrcodeScanner = null;
+  let isScanning = false;
+  let lastScannedText = '';
+  let lastScanTime = 0;
+  let drugMasterCache = []; // 약품마스터 전체 캐시 배열
+
+  window.onload = function() {
+    const now = new Date();
+    const ym = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    document.getElementById('queryMonth').value = ym;
+
+    const savedInspector = localStorage.getItem('pharmacy_inspector');
+    if (savedInspector) {
+      document.getElementById('inspectorName').value = savedInspector;
+      document.getElementById('inspectorBadge').innerText = '조사자: ' + savedInspector;
+    }
+
+    // 바깥 영역 터치 시 자동완성 드롭다운 닫기
+    document.addEventListener('click', function(e) {
+      if (!e.target.closest('.search-wrapper') && !e.target.closest('#entryForm')) {
+        closeAllDropdowns();
+      }
+    });
+
+    loadMasterCache();
+    startScanner();
+  };
+
+  function updateInspector() {
+    const name = document.getElementById('inspectorName').value.trim();
+    localStorage.setItem('pharmacy_inspector', name);
+    document.getElementById('inspectorBadge').innerText = '조사자: ' + (name || '미지정');
+  }
+
+  // 앱 시작 시 약품마스터 전체 목록을 불러와 빠른 검색용 캐시에 저장
+  async function loadMasterCache() {
+    const statusEl = document.getElementById('masterStatus');
+    try {
+      const response = await fetch(`${GAS_WEB_APP_URL}?action=master`);
+      const res = await response.json();
+      if (res.success && Array.isArray(res.list)) {
+        drugMasterCache = res.list;
+        statusEl.innerText = `약품마스터 동기화 완료 (등록 품목 ${drugMasterCache.length}종 — 일부 글자 검색 가능)`;
+        statusEl.style.color = '#188038';
+      } else {
+        statusEl.innerText = '약품마스터 목록을 불러오지 못했습니다. (Code.gs의 action=master 추가 확인)';
+      }
+    } catch (err) {
+      statusEl.innerText = '마스터 동기화 대기 중 (URL 설정을 확인하세요)';
+    }
+  }
+
+  // 입력값의 일부만으로 약품코드·약품명·바코드를 실시간 필터링하여 드롭다운 표시
+  function filterDrugCandidates(keyword, dropdownId) {
+    const dropdown = document.getElementById(dropdownId);
+    const query = String(keyword || '').trim().toLowerCase();
+
+    if (!query || drugMasterCache.length === 0) {
+      dropdown.style.display = 'none';
+      return;
+    }
+
+    // 공백으로 구분된 다중 키워드 지원 (예: "생리 500" 입력 시 두 단어 모두 포함된 약품 검색)
+    const tokens = query.split(/\s+/);
+    const matches = drugMasterCache.filter(item => {
+      const combined = `${item.drugCode} ${item.drugName} ${item.barcode} ${item.location || ''}`.toLowerCase();
+      return tokens.every(t => combined.includes(t));
+    }).slice(0, 20); // 최대 20개 후보 표시
+
+    if (matches.length === 0) {
+      dropdown.innerHTML = `<div class="autocomplete-item" style="color:#5f6368; cursor:default;">일치하는 등록 약품이 없습니다. 아래 폼에 직접 입력해 저장하세요.</div>`;
+      dropdown.style.display = 'block';
+      return;
+    }
+
+    dropdown.innerHTML = matches.map((item, idx) => `
+      <div class="autocomplete-item" onclick='selectCandidate(${JSON.stringify(item).replace(/'/g, "&#39;")})'>
+        <div class="ac-title">${highlightText(item.drugName, tokens)}</div>
+        <div class="ac-sub">코드: ${highlightText(item.drugCode, tokens)} | 단위: ${item.unit || '-'} | 위치: ${item.location || '미지정'}</div>
+      </div>
+    `).join('');
+    dropdown.style.display = 'block';
+  }
+
+  // 검색어 일치 부분 파란색 굵게 강조
+  function highlightText(text, tokens) {
+    let result = String(text || '');
+    tokens.forEach(t => {
+      if (!t) return;
+      const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      result = result.replace(new RegExp(`(${escaped})`, 'gi'), '<span class="ac-highlight">$1</span>');
+    });
+    return result;
+  }
+
+  // 드롭다운에서 후보 선택 시 입력 폼에 자동 반영
+  function selectCandidate(item) {
+    closeAllDropdowns();
+    document.getElementById('manualCodeInput').value = item.drugName;
+    document.getElementById('drugCode').value = item.drugCode;
+    document.getElementById('drugName').value = item.drugName;
+    document.getElementById('drugUnit').value = item.unit || 'Bag';
+
+    // 수동 선택이므로 제조번호·유효기간은 라벨 직접 확인하도록 초기화 및 안내
+    document.getElementById('lotNumber').value = '';
+    document.getElementById('expDate').value = '';
+    document.getElementById('lotBadge').className = 'badge-manual';
+    document.getElementById('lotBadge').innerText = '직접 입력';
+    document.getElementById('expBadge').className = 'badge-manual';
+    document.getElementById('expBadge').innerText = '실물 대조 입력';
+
+    showBanner(`[목록 선택] ${item.drugName} (${item.location || '위치미지정'}) — 제조번호·유효기간·수량을 입력하세요.`, 'status-ok');
+    document.getElementById('quantity').focus();
+  }
+
+  function closeAllDropdowns() {
+    document.getElementById('topDropdown').style.display = 'none';
+    document.getElementById('formDropdown').style.display = 'none';
+  }
+
+  function clearSearchInput() {
+    document.getElementById('manualCodeInput').value = '';
+    closeAllDropdowns();
+    document.getElementById('manualCodeInput').focus();
+  }
+
+  function startScanner() {
+    if (isScanning) return;
+    if (!html5QrcodeScanner) {
+      html5QrcodeScanner = new Html5Qrcode("reader");
+    }
+
+    const config = {
+      fps: 10,
+      qrbox: { width: 250, height: 150 },
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.DATA_MATRIX,
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.QR_CODE
+      ]
+    };
+
+    html5QrcodeScanner.start({ facingMode: "environment" }, config, onScanSuccess)
+      .then(() => {
+        isScanning = true;
+        document.getElementById('camToggleBtn').innerText = '카메라 일시정지';
+      })
+      .catch(err => {
+        showBanner('카메라 오류: ' + err + ' (Chrome에서 카메라 권한을 허용해 주세요)', 'status-warn');
+      });
+  }
+
+  function stopScanner() {
+    if (!isScanning || !html5QrcodeScanner) return;
+    html5QrcodeScanner.stop().then(() => {
+      isScanning = false;
+      document.getElementById('camToggleBtn').innerText = '카메라 켜기';
+    });
+  }
+
+  function toggleCamera() {
+    if (isScanning) stopScanner();
+    else startScanner();
+  }
+
+  function onScanSuccess(decodedText) {
+    const now = Date.now();
+    if (decodedText === lastScannedText && (now - lastScanTime) < 3000) return;
+    lastScannedText = decodedText;
+    lastScanTime = now;
+
+    if (navigator.vibrate) navigator.vibrate(100);
+    processScannedBarcode(decodedText);
+  }
+
+  function parseGS1Barcode(raw) {
+    let clean = raw.replace(/^\][dC][12]/, '');
+    let result = { gtin: '', expDate: '', lot: '', isGS1: false };
+
+    if (clean.includes('(01)')) {
+      result.isGS1 = true;
+      const m01 = clean.match(/\(01\)(\d{14})/);
+      const m17 = clean.match(/\(17\)(\d{6})/);
+      const m10 = clean.match(/\(10\)([^\(]+)/);
+      if (m01) result.gtin = m01[1];
+      if (m17) result.expDate = formatYYMMDD(m17[1]);
+      if (m10) result.lot = m10[1].trim();
+      return result;
+    }
+
+    if (clean.startsWith('01') && clean.length >= 16) {
+      result.isGS1 = true;
+      result.gtin = clean.substring(2, 16);
+      let rest = clean.substring(16);
+
+      while (rest.length > 0) {
+        if (rest.startsWith('\x1d')) { rest = rest.substring(1); continue; }
+        if (rest.startsWith('17') && rest.length >= 8) {
+          result.expDate = formatYYMMDD(rest.substring(2, 8));
+          rest = rest.substring(8);
+        } else if (rest.startsWith('10')) {
+          const gsIdx = rest.indexOf('\x1d');
+          if (gsIdx !== -1) {
+            result.lot = rest.substring(2, gsIdx);
+            rest = rest.substring(gsIdx + 1);
+          } else {
+            result.lot = rest.substring(2);
+            rest = '';
+          }
+        } else {
+          break;
+        }
+      }
+      return result;
+    }
+
+    result.gtin = clean.trim();
+    return result;
+  }
+
+  function formatYYMMDD(yymmdd) {
+    if (!/^\d{6}$/.test(yymmdd)) return '';
+    const yy = parseInt(yymmdd.substring(0, 2), 10);
+    const mm = parseInt(yymmdd.substring(2, 4), 10);
+    let dd = parseInt(yymmdd.substring(4, 6), 10);
+    const yyyy = 2000 + yy;
+    if (dd === 0) dd = new Date(yyyy, mm, 0).getDate();
+    return `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+  }
+
+  async function processScannedBarcode(rawText) {
+    closeAllDropdowns();
+    showBanner('바코드 인식됨. 약품 정보를 조회하고 있습니다...', 'status-info');
+    const parsed = parseGS1Barcode(rawText);
+
+    const lotInput = document.getElementById('lotNumber');
+    const expInput = document.getElementById('expDate');
+    const lotBadge = document.getElementById('lotBadge');
+    const expBadge = document.getElementById('expBadge');
+
+    if (parsed.lot) {
+      lotInput.value = parsed.lot;
+      lotBadge.className = 'badge-auto';
+      lotBadge.innerText = '바코드 자동인식';
+    } else {
+      lotInput.value = '';
+      lotBadge.className = 'badge-manual';
+      lotBadge.innerText = '직접 입력';
+    }
+
+    if (parsed.expDate) {
+      expInput.value = parsed.expDate;
+      expBadge.className = 'badge-auto';
+      expBadge.innerText = '바코드 자동인식';
+    } else {
+      expInput.value = '';
+      expBadge.className = 'badge-manual';
+      expBadge.innerText = '실물 대조 입력';
+    }
+
+    // 1순위: 로컬 캐시에서 즉시 매칭 (0.01초)
+    const target = parsed.gtin;
+    const target13 = (target.length === 14 && target.startsWith('0')) ? target.substring(1) : target;
+    const cachedMatch = drugMasterCache.find(item => {
+      const b = String(item.barcode || '').trim();
+      const b13 = (b.length === 14 && b.startsWith('0')) ? b.substring(1) : b;
+      return target === b || target13 === b13 || target.toUpperCase() === String(item.drugCode || '').toUpperCase();
+    });
+
+    if (cachedMatch) {
+      document.getElementById('drugCode').value = cachedMatch.drugCode;
+      document.getElementById('drugName').value = cachedMatch.drugName;
+      document.getElementById('drugUnit').value = cachedMatch.unit || 'Bag';
+      showBanner(`[매칭 완료] ${cachedMatch.drugName} (${cachedMatch.location || '위치미지정'})`, 'status-ok');
+      document.getElementById('quantity').focus();
+      return;
+    }
+
+    // 2순위: 캐시에 없으면 서버 실시간 조회
+    try {
+      const url = `${GAS_WEB_APP_URL}?action=find&code=${encodeURIComponent(parsed.gtin)}`;
+      const response = await fetch(url);
+      const res = await response.json();
+
+      if (res.found) {
+        document.getElementById('drugCode').value = res.drugCode;
+        document.getElementById('drugName').value = res.drugName;
+        document.getElementById('drugUnit').value = res.unit;
+        showBanner(`[매칭 완료] ${res.drugName} (${res.location || '위치미지정'})`, 'status-ok');
+        document.getElementById('quantity').focus();
+      } else {
+        document.getElementById('drugCode').value = parsed.gtin;
+        document.getElementById('drugName').value = '';
+        showBanner('미등록 바코드입니다. 위 검색창이나 약품명 칸에 일부 글자를 입력해 후보를 선택하세요.', 'status-warn');
+        document.getElementById('manualCodeInput').focus();
+      }
+    } catch (err) {
+      showBanner('서버 통신 오류: GAS_WEB_APP_URL 설정을 확인해 주세요.', 'status-warn');
+    }
+  }
+
+  async function submitRecord() {
+    const drugName = document.getElementById('drugName').value.trim();
+    const quantity = document.getElementById('quantity').value;
+    const expDate = document.getElementById('expDate').value;
+
+    if (!drugName) {
+      alert('약품명을 입력하거나 후보 목록에서 선택해 주세요.');
+      return;
+    }
+    if (quantity === '' || Number(quantity) < 0) {
+      alert('재고수량을 정확히 입력해 주세요.');
+      document.getElementById('quantity').focus();
+      return;
+    }
+    if (!expDate) {
+      if (!confirm('유효기간이 입력되지 않았습니다. 이대로 저장할까요?')) {
+        document.getElementById('expDate').focus();
+        return;
+      }
+    }
+
+    const saveBtn = document.getElementById('saveBtn');
+    saveBtn.disabled = true;
+    saveBtn.innerText = '저장 중...';
+
+    const payload = {
+      drugCode: document.getElementById('drugCode').value.trim(),
+      drugName: drugName,
+      lotNumber: document.getElementById('lotNumber').value.trim(),
+      expDate: expDate,
+      quantity: quantity,
+      unit: document.getElementById('drugUnit').value.trim(),
+      inspector: document.getElementById('inspectorName').value.trim(),
+      note: document.getElementById('note').value.trim()
+    };
+
+    try {
+      const response = await fetch(GAS_WEB_APP_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      const res = await response.json();
+
+      saveBtn.disabled = false;
+      saveBtn.innerText = '저장 후 다음 약품 스캔';
+      if (res.success) {
+        showBanner(`저장 완료 (${res.recordId}) — 다음 약품을 스캔하거나 검색하세요.`, 'status-ok');
+        document.getElementById('manualCodeInput').value = '';
+        document.getElementById('drugCode').value = '';
+        document.getElementById('drugName').value = '';
+        document.getElementById('lotNumber').value = '';
+        document.getElementById('expDate').value = '';
+        document.getElementById('quantity').value = '';
+        document.getElementById('note').value = '';
+        lastScannedText = '';
+        closeAllDropdowns();
+      } else {
+        alert('저장 실패: ' + res.error);
+      }
+    } catch (err) {
+      saveBtn.disabled = false;
+      saveBtn.innerText = '저장 후 다음 약품 스캔';
+      alert('통신 오류가 발생했습니다: ' + err.message);
+    }
+  }
+
+  function switchTab(tabId, btn) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('scanTab').classList.add('hidden');
+    document.getElementById('listTab').classList.add('hidden');
+    document.getElementById(tabId).classList.remove('hidden');
+
+    if (tabId === 'listTab') {
+      stopScanner();
+      loadMonthlyData();
+    } else {
+      startScanner();
+    }
+  }
+
+  async function loadMonthlyData() {
+    const ym = document.getElementById('queryMonth').value;
+    if (!ym) return;
+    const tbody = document.getElementById('recordTableBody');
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">불러오는 중...</td></tr>';
+
+    try {
+      const url = `${GAS_WEB_APP_URL}?action=list&month=${encodeURIComponent(ym)}`;
+      const response = await fetch(url);
+      const res = await response.json();
+      const rows = res.rows || [];
+
+      document.getElementById('summaryCount').innerText = `${ym} 누적 조사 건수: 총 ${rows.length}건`;
+      if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">해당 월의 조사 기록이 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(r => `
+        <tr>
+          <td><strong>${r.drugName}</strong><br><span style="color:#5f6368;font-size:11px;">${r.drugCode}</span></td>
+          <td>${r.lotNumber}</td>
+          <td>${r.expDate}</td>
+          <td><strong>${r.quantity}</strong> ${r.unit}</td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">데이터 조회 중 오류가 발생했습니다.</td></tr>';
+    }
+  }
+
+  function showBanner(msg, cls) {
+    const el = document.getElementById('statusBanner');
+    el.className = cls;
+    el.innerText = msg;
+    el.style.display = 'block';
+  }
+</script>
+</body>
+</html>
