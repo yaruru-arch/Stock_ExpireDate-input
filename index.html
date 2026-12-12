@@ -710,14 +710,17 @@
       btn.disabled = false;
       btn.innerText = '구글시트 저장';
 
-      if (res.success) {
+           // index.html의 exportToGoogleSheet() 함수 내부 수정 부분
+      if (res.success && res.sheetName && res.sheetUrl) {
         banner.className = 'status-ok';
         banner.innerHTML = `구글 시트 저장 완료! <strong>[${res.sheetName}]</strong> 탭에 총 ${res.rowCount}건이 집계되었습니다. <br><a href="${res.sheetUrl}" target="_blank" style="color:#137333; text-decoration:underline; display:inline-block; margin-top:4px;">▶ 생성된 구글 시트 바로 열기</a>`;
         banner.style.display = 'block';
       } else {
         banner.className = 'status-warn';
-        banner.innerText = '저장 실패: ' + (res.error || '알 수 없는 오류');
+        banner.innerText = '저장 실패: ' + (res.error || '백엔드(Code.gs) 새 버전 배포가 반영되지 않았습니다. Apps Script에서 새 버전 배포를 진행해 주세요.');
         banner.style.display = 'block';
+      }
+
       }
     } catch (err) {
       btn.disabled = false;
