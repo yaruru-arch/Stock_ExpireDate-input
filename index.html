@@ -6,7 +6,7 @@
   <title>의약품·수액 재고 조사</title>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
-    :root { --primary: #1a73e8; --success: #188038; --bg: #f8f9fa; --card: #ffffff; --border: #dadce0; }
+    :root { --primary: #1a73e8; --success: #188038; --danger: #d93025; --warn: #e37400; --bg: #f8f9fa; --card: #ffffff; --border: #dadce0; }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif; }
     body { margin: 0; padding: 0; background: var(--bg); color: #202124; }
     header { background: var(--primary); color: #fff; padding: 14px 16px; font-size: 18px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
@@ -40,8 +40,16 @@
     label { display: block; font-size: 13px; font-weight: bold; color: #3c4043; margin-bottom: 4px; }
     .badge-auto { background: #e8f0fe; color: var(--primary); font-size: 11px; padding: 2px 6px; border-radius: 4px; margin-left: 4px; }
     .badge-manual { background: #fce8e6; color: #c5221f; font-size: 11px; padding: 2px 6px; border-radius: 4px; margin-left: 4px; }
-    input, select { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 16px; }
+    .badge-exp-warn { background: #fef7e0; color: #b06000; border: 1px solid #f9ab00; font-size: 11px; padding: 2px 6px; border-radius: 4px; margin-left: 4px; font-weight: bold; }
+    .badge-exp-danger { background: #fce8e6; color: #c5221f; border: 1px solid #d93025; font-size: 11px; padding: 2px 6px; border-radius: 4px; margin-left: 4px; font-weight: bold; }
+
+    input, select { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 16px; transition: border-color 0.2s, background-color 0.2s; }
     input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(26,115,232,0.2); }
+    
+    /* 유효기간 임박/경과 입력칸 강조 */
+    input.input-exp-warn { border: 2px solid #f9ab00; background-color: #fffdf5; color: #b06000; font-weight: bold; }
+    input.input-exp-danger { border: 2px solid #d93025; background-color: #fff5f5; color: #c5221f; font-weight: bold; }
+
     .row-2 { display: flex; gap: 10px; }
     .row-2 > div { flex: 1; }
     
@@ -54,11 +62,19 @@
     .btn-export { background: #0f9d58; color: #fff; padding: 10px 14px; font-size: 14px; width: auto; border-radius: 6px; white-space: nowrap; }
     .btn-export:disabled { background: #9aa0a6; cursor: not-allowed; }
     
-    /* 상태 알림 배너 */
+    /* 상태 알림 배너 및 유효기간 경고 박스 */
     #statusBanner, #exportBanner { padding: 12px; border-radius: 6px; font-size: 14px; margin-bottom: 12px; display: none; font-weight: bold; line-height: 1.45; word-break: keep-all; }
     .status-info { background: #e8f0fe; color: #1967d2; }
     .status-warn { background: #fef7e0; color: #b06000; border: 1px solid #f9ab00; }
+    .status-danger { background: #fce8e6; color: #c5221f; border: 2px solid #d93025; }
     .status-ok { background: #e6f4ea; color: #137333; }
+
+    #expiryAlertBox {
+      display: none; padding: 12px 14px; border-radius: 8px; margin-bottom: 12px;
+      font-size: 14px; font-weight: bold; line-height: 1.45; word-break: keep-all;
+    }
+    .alert-exp-6m { background: #fef7e0; color: #9a5200; border: 2px solid #f9ab00; }
+    .alert-exp-over { background: #fce8e6; color: #b31412; border: 2px solid #d93025; }
     
     /* 조회 테이블 */
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -95,6 +111,8 @@
     </div>
 
     <div id="statusBanner"></div>
+    <!-- 유효기간 6개월 이내 임박 / 경과 전용 경고 박스 -->
+    <div id="expiryAlertBox"></div>
 
     <div class="card">
       <div id="reader"></div>
@@ -139,7 +157,7 @@
         </div>
         <div class="form-group">
           <label>유효기간 <span id="expBadge" class="badge-manual">직접 대조</span></label>
-          <input type="date" id="expDate">
+          <input type="date" id="expDate" onchange="checkExpiryWarning(this.value, false)">
         </div>
       </div>
 
@@ -246,6 +264,82 @@
     }
   }
 
+  /**
+   * [신규] 유효기간 6개월 이내 임박 및 경과 판별 경고 함수
+   * - expDateStr: 'YYYY-MM-DD' 형식 문자열
+   * - isFromBarcode: 바코드 자동 인식으로 들어온 값인지 여부
+   */
+  function checkExpiryWarning(expDateStr, isFromBarcode) {
+    const alertBox = document.getElementById('expiryAlertBox');
+    const expInput = document.getElementById('expDate');
+    const expBadge = document.getElementById('expBadge');
+    const noteInput = document.getElementById('note');
+
+    // 기존 강조 스타일 초기화
+    expInput.classList.remove('input-exp-warn', 'input-exp-danger');
+    alertBox.style.display = 'none';
+    alertBox.className = '';
+
+    if (!expDateStr) return;
+
+    const parts = expDateStr.split('-');
+    if (parts.length !== 3) return;
+
+    const expDate = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    // 오늘로부터 정확히 6개월 후 기준일 계산
+    const sixMonthsLater = new Date(today);
+    sixMonthsLater.setMonth(sixMonthsLater.getMonth() + 6);
+
+    const diffDays = Math.ceil((expDate - today) / (1000 * 60 * 60 * 24));
+
+    // 1. 유효기간 이미 경과 (오늘 이전)
+    if (diffDays < 0) {
+      expInput.classList.add('input-exp-danger');
+      expBadge.className = 'badge-exp-danger';
+      expBadge.innerText = '유효기간 경과';
+
+      alertBox.className = 'alert-exp-over';
+      alertBox.innerHTML = `[경고: 유효기간 경과 품목] 유효기간(${expDateStr})이 이미 ${Math.abs(diffDays)}일 지났습니다. 격리 및 반품 여부를 확인하십시오.`;
+      alertBox.style.display = 'block';
+
+      if (!noteInput.value.includes('유효기간 경과')) {
+        noteInput.value = noteInput.value ? `[유효기간 경과] ${noteInput.value}` : '[유효기간 경과]';
+      }
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      return;
+    }
+
+    // 2. 유효기간 6개월 이내 임박
+    if (expDate <= sixMonthsLater) {
+      const approxMonths = Math.max(1, Math.round(diffDays / 30));
+      expInput.classList.add('input-exp-warn');
+      expBadge.className = 'badge-exp-warn';
+      expBadge.innerText = `6개월 이내 임박 (${diffDays}일 남음)`;
+
+      alertBox.className = 'alert-exp-6m';
+      alertBox.innerHTML = `[주의: 유효기간 6개월 이내 임박] 유효기간(${expDateStr})까지 약 ${approxMonths}개월(${diffDays}일) 남았습니다. 선입선출 및 사용 가능 여부를 확인하십시오.`;
+      alertBox.style.display = 'block';
+
+      if (!noteInput.value.includes('유효기간 임박')) {
+        noteInput.value = noteInput.value ? `[유효기간 임박] ${noteInput.value}` : '[유효기간 임박]';
+      }
+      if (navigator.vibrate) navigator.vibrate([150, 80, 150]);
+      return;
+    }
+
+    // 3. 정상 (6개월 초과 여유 있음)
+    if (isFromBarcode) {
+      expBadge.className = 'badge-auto';
+      expBadge.innerText = '바코드 자동인식';
+    } else {
+      expBadge.className = 'badge-manual';
+      expBadge.innerText = '직접 대조 완료';
+    }
+  }
+
   function handleBarcodePaste(e) {
     setTimeout(() => {
       const val = document.getElementById('manualCodeInput').value.trim();
@@ -337,6 +431,8 @@
 
     document.getElementById('lotNumber').value = '';
     document.getElementById('expDate').value = '';
+    document.getElementById('expDate').classList.remove('input-exp-warn', 'input-exp-danger');
+    document.getElementById('expiryAlertBox').style.display = 'none';
     document.getElementById('lotBadge').className = 'badge-manual';
     document.getElementById('lotBadge').innerText = '직접 입력';
     document.getElementById('expBadge').className = 'badge-manual';
@@ -487,6 +583,11 @@
     const lotBadge = document.getElementById('lotBadge');
     const expBadge = document.getElementById('expBadge');
 
+    // 이전 입력칸 경고 상태 초기화
+    expInput.classList.remove('input-exp-warn', 'input-exp-danger');
+    document.getElementById('expiryAlertBox').style.display = 'none';
+    document.getElementById('note').value = '';
+
     if (parsed.lot) {
       lotInput.value = parsed.lot;
       lotBadge.className = 'badge-auto';
@@ -501,6 +602,8 @@
       expInput.value = parsed.expDate;
       expBadge.className = 'badge-auto';
       expBadge.innerText = '바코드 자동인식';
+      // 바코드에서 인식된 유효기간이 6개월 이내인지 즉시 검사
+      checkExpiryWarning(parsed.expDate, true);
     } else {
       expInput.value = '';
       expBadge.className = 'badge-manual';
@@ -602,6 +705,8 @@
         document.getElementById('drugName').value = '';
         document.getElementById('lotNumber').value = '';
         document.getElementById('expDate').value = '';
+        document.getElementById('expDate').classList.remove('input-exp-warn', 'input-exp-danger');
+        document.getElementById('expiryAlertBox').style.display = 'none';
         document.getElementById('quantity').value = '1';
         document.getElementById('note').value = '';
         lastScannedText = '';
