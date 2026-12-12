@@ -194,7 +194,7 @@
 
 <script>
   // ▼ 아래 따옴표 안에 본인의 구글 앱스 스크립트 웹 앱 URL을 붙여넣으세요 ▼
-  const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbz-RYTHjFNAgpPJVlCI0HFBCwJvvLNbI_VZwbiXGlBVwCpioHIeU6-iVZ4na06AuY7kyw/exec";
+  const GAS_WEB_APP_URL = "여기에_구글_앱스스크립트_웹앱_URL_붙여넣기";
 
   let html5QrcodeScanner = null;
   let isScanning = false;
@@ -246,7 +246,6 @@
     }
   }
 
-  // [신규] 복사·붙여넣기 시 즉시 바코드 데이터인지 판별하여 자동 분석 실행
   function handleBarcodePaste(e) {
     setTimeout(() => {
       const val = document.getElementById('manualCodeInput').value.trim();
@@ -258,7 +257,6 @@
     }, 50);
   }
 
-  // 입력값 길이가 13자리 이상 숫자/GS1 패턴이면 자동으로 바코드 파싱 실행
   function handleSearchOrBarcodeInput(val) {
     const trimmed = String(val || '').trim();
     if (isLikelyBarcode(trimmed)) {
@@ -282,7 +280,6 @@
     processScannedBarcode(val);
   }
 
-  // 바코드 문자열 여부 판별 (13자리 이상 숫자, 또는 (01) / 010880 등으로 시작하는 GS1 코드)
   function isLikelyBarcode(str) {
     if (!str) return false;
     if (str.startsWith('(01)') || str.startsWith(']d2') || str.startsWith(']C1')) return true;
@@ -411,18 +408,10 @@
     processScannedBarcode(decodedText);
   }
 
-  /**
-   * [개선된 GS1 바코드 파싱 엔진]
-   * - 괄호 표기: (01)08806411012345(17)270531(10)ABC123
-   * - 표준 연속 문자열: 01088064110123451727053110ABC123
-   * - 순서 역전 문자열: 010880641101234510ABC123\x1d17270531
-   * - 단순 1차원 바코드: 8806411012345
-   */
   function parseGS1Barcode(raw) {
     let clean = String(raw || '').trim().replace(/^\][dC][12]/, '');
     let result = { gtin: '', expDate: '', lot: '', isGS1: false };
 
-    // 1. 괄호가 포함된 가독형 GS1 문자열 처리 (순서 무관)
     if (clean.includes('(01)')) {
       result.isGS1 = true;
       const m01 = clean.match(/\(01\)(\d{14})/);
@@ -434,31 +423,25 @@
       return result;
     }
 
-    // 2. 괄호 없는 원시 GS1 문자열 처리 (01 + 14자리 GTIN으로 시작)
     if (clean.startsWith('01') && clean.length >= 16 && /^01\d{14}/.test(clean)) {
       result.isGS1 = true;
       result.gtin = clean.substring(2, 16);
       let rest = clean.substring(16);
 
       while (rest.length > 0) {
-        // 제어문자(GS, ASCII 29) 또는 공백 건너뛰기
         if (rest.startsWith('\x1d') || rest.startsWith(' ')) {
           rest = rest.substring(1);
           continue;
         }
-        // AI (17) 유효기간 YYMMDD
         if (rest.startsWith('17') && rest.length >= 8 && /^\d{6}/.test(rest.substring(2, 8))) {
           result.expDate = formatYYMMDD(rest.substring(2, 8));
           rest = rest.substring(8);
-        } 
-        // AI (10) 제조번호 (FNC1 제어문자 또는 다음 식별자 전까지)
-        else if (rest.startsWith('10')) {
+        } else if (rest.startsWith('10')) {
           const gsIdx = rest.indexOf('\x1d');
           if (gsIdx !== -1) {
             result.lot = rest.substring(2, gsIdx).trim();
             rest = rest.substring(gsIdx + 1);
           } else {
-            // 제어문자 없이 뒤에 17YYMMDD가 붙은 경우 분리 시도
             const tailExpMatch = rest.substring(2).match(/^(.*?)17(\d{6})$/);
             if (tailExpMatch && !result.expDate) {
               result.lot = tailExpMatch[1].trim();
@@ -468,9 +451,7 @@
             }
             rest = '';
           }
-        } 
-        // AI (21) 일련번호 등 기타 항목 건너뛰기
-        else if (rest.startsWith('21')) {
+        } else if (rest.startsWith('21')) {
           const gsIdx = rest.indexOf('\x1d');
           if (gsIdx !== -1) rest = rest.substring(gsIdx + 1);
           else rest = '';
@@ -481,7 +462,6 @@
       return result;
     }
 
-    // 3. 일반 1차원 바코드(EAN-13 등) 또는 약품코드
     result.gtin = clean;
     return result;
   }
@@ -527,7 +507,6 @@
       expBadge.innerText = '실물 대조 입력';
     }
 
-    // 14자리 GTIN과 13자리 EAN-13, 앞자리 0 유무 모두 비교하여 매칭률 극대화
     const target = parsed.gtin;
     const targetNoZero = target.replace(/^0+/, '');
 
@@ -710,7 +689,6 @@
       btn.disabled = false;
       btn.innerText = '구글시트 저장';
 
-           // index.html의 exportToGoogleSheet() 함수 내부 수정 부분
       if (res.success && res.sheetName && res.sheetUrl) {
         banner.className = 'status-ok';
         banner.innerHTML = `구글 시트 저장 완료! <strong>[${res.sheetName}]</strong> 탭에 총 ${res.rowCount}건이 집계되었습니다. <br><a href="${res.sheetUrl}" target="_blank" style="color:#137333; text-decoration:underline; display:inline-block; margin-top:4px;">▶ 생성된 구글 시트 바로 열기</a>`;
@@ -719,8 +697,6 @@
         banner.className = 'status-warn';
         banner.innerText = '저장 실패: ' + (res.error || '백엔드(Code.gs) 새 버전 배포가 반영되지 않았습니다. Apps Script에서 새 버전 배포를 진행해 주세요.');
         banner.style.display = 'block';
-      }
-
       }
     } catch (err) {
       btn.disabled = false;
