@@ -19,7 +19,7 @@
     /* 카메라 뷰포트 및 보조 컨트롤 */
     #reader { width: 100%; border-radius: 8px; overflow: hidden; background: #000; min-height: 250px; }
     .cam-tools { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
-    .zoom-box { display: flex; align-items: center; gap: 6px; background: #f1f3f4; padding: 6px 10px; border-radius: 6px; flex: 1; min-width: 160px; }
+    .zoom-box { display: flex; align-items: center; gap: 6px; background: #f1f3f4; padding: 6px 10px; border-radius: 6px; flex: 1; min-width: 150px; }
     .zoom-box span { font-size: 12px; font-weight: bold; color: #3c4043; white-space: nowrap; }
     .zoom-box input[type="range"] { padding: 0; height: 24px; flex: 1; }
 
@@ -126,16 +126,16 @@
       <!-- 줌(확대), 플래시, 사진 찍어 스캔 보조 도구 -->
       <div class="cam-tools">
         <div class="zoom-box" id="zoomControlBox">
-          <span>줌 <b id="zoomValText">1.5x</b></span>
-          <input type="range" id="zoomSlider" min="1" max="3" step="0.1" value="1.5" oninput="applyCameraZoom(this.value)">
+          <span>줌 <b id="zoomValText">1.8x</b></span>
+          <input type="range" id="zoomSlider" min="1" max="3" step="0.1" value="1.8" oninput="applyCameraZoom(this.value)">
         </div>
         <button class="btn btn-outline btn-sm" id="torchBtn" onclick="toggleTorch()">플래시</button>
         <button class="btn btn-warn-outline btn-sm" onclick="document.getElementById('photoScanInput').click()">사진 찍어 스캔</button>
         <input type="file" id="photoScanInput" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoFileScan(event)">
       </div>
 
-      <div style="font-size: 11px; color: #5f6368; margin-top: 6px;">
-        ※ 작은 2D 바코드는 <b>15cm 정도 거리를 띄우고 줌(1.5x~2.0x)</b>으로 비추거나 <b>[사진 찍어 스캔]</b>을 누르세요.
+      <div style="font-size: 11px; color: #5f6368; margin-top: 6px; line-height: 1.4;">
+        ※ 갤럭시 Z 플립은 <b>18~20cm 거리를 띄운 뒤 줌(1.8x~2.2x)</b>으로 비추면 초점이 선명하게 맞습니다.
       </div>
 
       <div class="search-wrapper">
@@ -287,7 +287,6 @@
     }
   }
 
-  // 유효기간 6개월 이내 임박 및 경과 경고 검사
   function checkExpiryWarning(expDateStr, isFromBarcode) {
     const alertBox = document.getElementById('expiryAlertBox');
     const expInput = document.getElementById('expDate');
@@ -388,7 +387,6 @@
     processScannedBarcode(val);
   }
 
-  // 맨 앞 제어문자(\x1d 등)를 제거한 뒤 바코드 여부 판별
   function isLikelyBarcode(str) {
     const s = String(str || '').trim().replace(/^[\x00-\x1f\s]+/, '');
     if (!s) return false;
@@ -469,13 +467,12 @@
     document.getElementById('manualCodeInput').focus();
   }
 
-  // [개선] 삼성 Z 플립5 및 아이폰 17 겸용 고인식 카메라 스캐너 시작
+  // [핵심 수정] 삼성 One UI Chrome 내장 BarcodeDetector 버그 우회를 위해 false 설정
   function startScanner() {
     if (isScanning) return;
     if (!html5QrcodeScanner) {
-      // Android Chrome에서는 내장 BarcodeDetector 활용, iOS에서는 JS 디코더 자동 폴백
       html5QrcodeScanner = new Html5Qrcode("reader", {
-        useBarCodeDetectorIfSupported: true,
+        useBarCodeDetectorIfSupported: false,
         formatsToSupport: [
           Html5QrcodeSupportedFormats.DATA_MATRIX,
           Html5QrcodeSupportedFormats.QR_CODE,
@@ -487,12 +484,16 @@
     }
 
     const config = {
-      fps: 20,
-      qrbox: { width: 260, height: 260 },
+      fps: 15,
+      qrbox: function(viewfinderWidth, viewfinderHeight) {
+        const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+        const boxSize = Math.floor(minEdge * 0.72);
+        return { width: boxSize, height: boxSize };
+      },
       videoConstraints: {
         facingMode: "environment",
-        width: { min: 640, ideal: 1280, max: 1920 },
-        height: { min: 480, ideal: 720, max: 1080 }
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
       }
     };
 
@@ -500,17 +501,15 @@
       .then(() => {
         isScanning = true;
         document.getElementById('camToggleBtn').innerText = '카메라 일시정지';
-        // 카메라 시작 후 기기가 지원하면 기본 1.5배 줌 및 연속 초점 자동 적용
         setTimeout(() => {
           setupCameraCapabilities();
         }, 600);
       })
       .catch(err => {
-        showBanner('카메라 오류: ' + err + ' (Chrome/Safari 카메라 권한을 허용하거나 [사진 찍어 스캔]을 이용하세요)', 'status-warn');
+        showBanner('카메라 오류: ' + err + ' (Chrome에서 카메라 권한을 허용해 주세요)', 'status-warn');
       });
   }
 
-  // 기기별 카메라 줌(Zoom) 및 연속 자동초점(Continuous Focus) 설정
   function setupCameraCapabilities() {
     if (!html5QrcodeScanner || !isScanning) return;
     try {
@@ -525,12 +524,11 @@
         const slider = document.getElementById('zoomSlider');
         slider.min = capabilities.zoom.min || 1;
         slider.max = Math.min(capabilities.zoom.max || 3, 4);
-        const defaultZoom = Math.min(Math.max(1.5, slider.min), slider.max);
+        const defaultZoom = Math.min(Math.max(1.8, slider.min), slider.max);
         slider.value = defaultZoom;
         document.getElementById('zoomValText').innerText = defaultZoom.toFixed(1) + 'x';
         constraints.advanced.push({ zoom: defaultZoom });
       } else {
-        // iOS Safari 등 웹 줌 API 미지원 기기는 슬라이더 비활성 안내
         document.getElementById('zoomValText').innerText = '기본';
         document.getElementById('zoomSlider').disabled = true;
       }
@@ -541,7 +539,6 @@
     } catch (e) {}
   }
 
-  // 사용자 슬라이더 조작 시 카메라 실시간 줌 적용
   function applyCameraZoom(val) {
     const z = Number(val);
     document.getElementById('zoomValText').innerText = z.toFixed(1) + 'x';
@@ -553,7 +550,6 @@
     } catch (e) {}
   }
 
-  // 손전등(플래시) 켜기/끄기
   function toggleTorch() {
     if (!html5QrcodeScanner || !isScanning) {
       alert('카메라가 켜진 상태에서만 플래시를 사용할 수 있습니다.');
@@ -562,7 +558,7 @@
     try {
       const capabilities = html5QrcodeScanner.getRunningTrackCapabilities();
       if (!capabilities.torch) {
-        alert('현재 브라우저 또는 기기에서는 웹 플래시 제어를 지원하지 않습니다.');
+        alert('현재 브라우저에서는 웹 플래시 제어를 지원하지 않습니다.');
         return;
       }
       isTorchOn = !isTorchOn;
@@ -572,32 +568,77 @@
         const btn = document.getElementById('torchBtn');
         btn.innerText = isTorchOn ? '플래시 끄기' : '플래시';
         btn.style.background = isTorchOn ? '#fef7e0' : '#fff';
-      }).catch(() => {
-        alert('플래시를 켤 수 없습니다.');
-      });
-    } catch (e) {
-      alert('플래시 기능을 지원하지 않는 환경입니다.');
-    }
+      }).catch(() => {});
+    } catch (e) {}
   }
 
-  // [신규] 실시간 영상으로 안 읽히는 작은 바코드를 고화질 사진 촬영으로 즉시 판독
-  async function handlePhotoFileScan(event) {
-    const file = event.target.files[0];
-    if (!file) return;
+  // [핵심 개선] 고화소 원본 사진을 1000px 적정 크기로 리사이징 후 디코딩하여 삼성 Z플립 사진 스캔 실패 해결
+  function resizeImageFile(file, maxDim) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const img = new Image();
+        img.onload = function() {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w > h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          canvas.toBlob(blob => {
+            if (blob) {
+              resolve(new File([blob], 'scan.jpg', { type: 'image/jpeg' }));
+            } else {
+              resolve(file);
+            }
+          }, 'image/jpeg', 0.92);
+        };
+        img.onerror = reject;
+        img.src = e.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
 
-    showBanner('촬영된 고화질 사진에서 바코드를 정밀 분석하는 중입니다...', 'status-info');
+  async function handlePhotoFileScan(event) {
+    const rawFile = event.target.files[0];
+    if (!rawFile) return;
+
+    showBanner('촬영된 사진 해상도를 최적화하여 바코드를 정밀 분석 중입니다...', 'status-info');
     try {
       if (isScanning) {
         await stopScanner();
       }
       if (!html5QrcodeScanner) {
-        html5QrcodeScanner = new Html5Qrcode("reader", { useBarCodeDetectorIfSupported: true });
+        html5QrcodeScanner = new Html5Qrcode("reader", { useBarCodeDetectorIfSupported: false });
       }
-      const decodedText = await html5QrcodeScanner.scanFile(file, true);
+
+      // 1차 시도: 1000px로 축소 후 스캔 (고화소 메모리 한계 및 노이즈 제거)
+      let decodedText = '';
+      try {
+        const resized1000 = await resizeImageFile(rawFile, 1000);
+        decodedText = await html5QrcodeScanner.scanFile(resized1000, false);
+      } catch (e1) {
+        // 2차 시도: 1600px 중간 해상도로 재시도
+        const resized1600 = await resizeImageFile(rawFile, 1600);
+        decodedText = await html5QrcodeScanner.scanFile(resized1600, false);
+      }
+
       if (navigator.vibrate) navigator.vibrate(100);
       await processScannedBarcode(decodedText);
     } catch (err) {
-      showBanner('사진에서 바코드를 찾지 못했습니다. 바코드가 화면 중앙에 선명하게 나오도록 다시 촬영하거나 수동 검색을 이용해 주세요.', 'status-warn');
+      showBanner('사진에서 바코드를 판독하지 못했습니다. 약품명 검색창을 이용하거나 기본 카메라 앱의 텍스트(T) 복사 기능을 활용해 주세요.', 'status-warn');
     } finally {
       event.target.value = '';
       startScanner();
@@ -631,9 +672,6 @@
     processScannedBarcode(decodedText);
   }
 
-  /**
-   * [제어문자(\x1d) 및 심볼 식별자 완벽 제거 GS1 파싱 엔진]
-   */
   function parseGS1Barcode(raw) {
     let clean = String(raw || '')
       .trim()
