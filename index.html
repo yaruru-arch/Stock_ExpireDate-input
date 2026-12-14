@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>의약품·수액 재고 조사</title>
-  <!-- 최신 ZXing 브라우저 바코드 엔진 -->
+  <!-- 아이폰용 검증 엔진 (html5-qrcode) 및 안드로이드용 최신 엔진 (@zxing/browser) 동시 로드 -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
   <script src="https://unpkg.com/@zxing/browser@0.1.5/umd/zxing-browser.min.js"></script>
   <style>
@@ -18,9 +19,10 @@
     .container { padding: 14px; max-width: 600px; margin: 0 auto; }
     .card { background: var(--card); border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     
-    /* 비디오 뷰포트 및 스캔 가이드 */
-    .video-wrapper { position: relative; width: 100%; border-radius: 8px; overflow: hidden; background: #000; min-height: 260px; display: flex; align-items: center; justify-content: center; }
-    #videoPreview { width: 100%; max-height: 340px; object-fit: cover; display: block; }
+    /* 카메라 뷰포트 (터치 포커스 제거) */
+    #iosReader { width: 100%; border-radius: 8px; overflow: hidden; background: #000; min-height: 240px; }
+    .android-video-wrapper { position: relative; width: 100%; border-radius: 8px; overflow: hidden; background: #000; min-height: 250px; display: flex; align-items: center; justify-content: center; }
+    #androidVideoPreview { width: 100%; max-height: 320px; object-fit: cover; display: block; }
     .scan-guide {
       position: absolute; width: 210px; height: 210px;
       border: 2px solid #00e676; border-radius: 12px;
@@ -92,7 +94,7 @@
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
     th { background: #f1f3f4; font-weight: bold; }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
@@ -126,27 +128,24 @@
     <div id="expiryAlertBox"></div>
 
     <div class="card">
-      <div class="video-wrapper" onclick="refocusCamera()">
-        <video id="videoPreview" playsinline muted autoplay></video>
+      <!-- [아이폰 전용 뷰포트] facingMode: 'environment' 단독 사용 -->
+      <div id="iosReader" class="hidden"></div>
+
+      <!-- [안드로이드/Z플립 전용 뷰포트] camera2 0, facing back 렌즈 사용 -->
+      <div id="androidReaderWrap" class="android-video-wrapper hidden">
+        <video id="androidVideoPreview" playsinline muted autoplay></video>
         <div class="scan-guide"></div>
       </div>
 
-      <!-- 후면 카메라 렌즈 전환 (초점이 안 맞으면 다른 후면 렌즈 선택) -->
-      <select id="cameraSelect" onchange="changeSelectedCamera(this.value)" class="hidden"></select>
+      <!-- 안드로이드 렌즈 선택 및 줌/플래시 도구 -->
+      <select id="cameraSelect" onchange="changeAndroidCamera(this.value)" class="hidden"></select>
 
-      <!-- 줌, 플래시, 사진 찍어 스캔 보조 도구 -->
-      <div class="cam-tools">
+      <div id="androidCamTools" class="cam-tools hidden">
         <div class="zoom-box">
           <span>줌 <b id="zoomValText">1.5x</b></span>
-          <input type="range" id="zoomSlider" min="1" max="3" step="0.1" value="1.5" oninput="applyCameraZoom(this.value)">
+          <input type="range" id="zoomSlider" min="1" max="3" step="0.1" value="1.5" oninput="applyAndroidZoom(this.value)">
         </div>
-        <button class="btn btn-outline btn-sm" id="torchBtn" onclick="toggleTorch()">플래시</button>
-        <button class="btn btn-warn-outline btn-sm" onclick="document.getElementById('photoScanInput').click()">사진 찍어 스캔</button>
-        <input type="file" id="photoScanInput" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoFileScan(event)">
-      </div>
-
-      <div style="font-size: 11px; color: #5f6368; margin-top: 6px; line-height: 1.4;">
-        ※ 초록색 사각형 안에 바코드를 맞추세요. 화면이 흐리면 <b>화면 터치(초점 재조정)</b> 또는 위 <b>렌즈 변경</b>을 시도하세요.
+        <button class="btn btn-outline btn-sm" id="torchBtn" onclick="toggleAndroidTorch()">플래시</button>
       </div>
 
       <div class="search-wrapper">
@@ -247,12 +246,22 @@
   // ▼ 아래 따옴표 안에 본인의 구글 앱스 스크립트 웹 앱 URL을 붙여넣으세요 ▼
   const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbz-RYTHjFNAgpPJVlCI0HFBCwJvvLNbI_VZwbiXGlBVwCpioHIeU6-iVZ4na06AuY7kyw/exec";
 
-  let codeReader = null;
-  let scannerControls = null;
-  let activeVideoTrack = null;
-  let selectedDeviceId = null;
-  let isScanning = false;
+  // 운영체제 판별 (iOS: 아이폰/아이패드 vs Android/기타)
+  const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  // 아이폰용 스캐너 상태 변수
+  let iosScanner = null;
+
+  // 안드로이드(삼성 Z 플립)용 스캐너 상태 변수
+  let androidCodeReader = null;
+  let androidControls = null;
+  let androidVideoTrack = null;
+  let androidDeviceId = null;
   let isTorchOn = false;
+
+  // 공통 상태 변수
+  let isScanning = false;
   let lastScannedText = '';
   let lastScanTime = 0;
   let drugMasterCache = [];
@@ -275,7 +284,7 @@
     });
 
     loadMasterCache();
-    initZXingScanner();
+    initPlatformScanner();
   };
 
   function updateInspector() {
@@ -483,9 +492,65 @@
   }
 
   // =========================================================================
-  // [신규] @zxing/browser 기반 고인식 다중 렌즈 카메라 스캐너
+  // [기기별 스캐너 초기화] 아이폰(facingMode: environment) vs Z플립(camera2 0)
   // =========================================================================
-  function getZXingHints() {
+  async function initPlatformScanner() {
+    if (isIOS) {
+      document.getElementById('iosReader').classList.remove('hidden');
+      startIOSScanner();
+    } else {
+      document.getElementById('androidReaderWrap').classList.remove('hidden');
+      document.getElementById('androidCamTools').classList.remove('hidden');
+      await initAndroidScanner();
+    }
+  }
+
+  // 1) 아이폰 전용: facingMode: 'environment'만 단독 사용 (렌즈 조회·터치 포커스 미적용)
+  function startIOSScanner() {
+    if (isScanning) return;
+    if (!iosScanner) {
+      iosScanner = new Html5Qrcode("iosReader");
+    }
+
+    const config = {
+      fps: 12,
+      qrbox: { width: 220, height: 220 },
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.DATA_MATRIX,
+        Html5QrcodeSupportedFormats.QR_CODE,
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8
+      ]
+    };
+
+    iosScanner.start({ facingMode: "environment" }, config, onScanSuccess)
+      .then(() => {
+        isScanning = true;
+        document.getElementById('camToggleBtn').innerText = '카메라 일시정지';
+      })
+      .catch(err => {
+        showBanner('카메라 오류: ' + err + ' (Safari에서 카메라 권한을 허용해 주세요)', 'status-warn');
+      });
+  }
+
+  function stopIOSScanner() {
+    if (!isScanning || !iosScanner) return;
+    iosScanner.stop().then(() => {
+      isScanning = false;
+      document.getElementById('camToggleBtn').innerText = '카메라 켜기';
+    }).catch(() => {
+      isScanning = false;
+    });
+  }
+
+  // 2) 삼성 Z 플립(안드로이드) 전용: camera2 0, facing back 렌즈 자동 우선 선택
+  async function initAndroidScanner() {
+    if (!window.ZXingBrowser) {
+      showBanner('스캐너 라이브러리 로딩 지연: 페이지를 새로고침해 주세요.', 'status-warn');
+      return;
+    }
+
     const hints = new Map();
     if (window.ZXing && ZXing.DecodeHintType && ZXing.BarcodeFormat) {
       hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
@@ -493,36 +558,32 @@
         ZXing.BarcodeFormat.QR_CODE,
         ZXing.BarcodeFormat.CODE_128,
         ZXing.BarcodeFormat.EAN_13,
-        ZXing.BarcodeFormat.EAN_8,
-        ZXing.BarcodeFormat.ITF
+        ZXing.BarcodeFormat.EAN_8
       ]);
       hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
     }
-    return hints;
-  }
 
-  async function initZXingScanner() {
-    if (!window.ZXingBrowser) {
-      showBanner('스캐너 라이브러리 로딩 지연: 페이지를 새로고침해 주세요.', 'status-warn');
-      return;
-    }
-
-    codeReader = new ZXingBrowser.BrowserMultiFormatReader(getZXingHints(), {
+    androidCodeReader = new ZXingBrowser.BrowserMultiFormatReader(hints, {
       delayBetweenScanAttempts: 120,
       delayBetweenScanSuccess: 1500
     });
 
     try {
-      // 사용 가능한 모든 카메라 장치 목록 조회
       const devices = await ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
       const selectEl = document.getElementById('cameraSelect');
 
       if (devices && devices.length > 0) {
-        // 후면 카메라 필터링 (back / environment / camera2 0 등)
         const backCameras = devices.filter(d => /back|rear|environment|후면/i.test(d.label));
         const candidateList = backCameras.length > 0 ? backCameras : devices;
 
-        selectEl.innerHTML = candidateList.map((cam, idx) => 
+        // 'camera2 0, facing back' 렌즈를 최우선(인덱스 0)으로 정렬
+        candidateList.sort((a, b) => {
+          const aMain = /camera2\s*0|0,\s*facing\s*back/i.test(a.label) ? 0 : 1;
+          const bMain = /camera2\s*0|0,\s*facing\s*back/i.test(b.label) ? 0 : 1;
+          return aMain - bMain;
+        });
+
+        selectEl.innerHTML = candidateList.map((cam, idx) =>
           `<option value="${cam.deviceId}">카메라 렌즈 ${idx + 1}: ${cam.label || '후면 카메라 ' + (idx + 1)}</option>`
         ).join('');
 
@@ -530,33 +591,28 @@
           selectEl.classList.remove('hidden');
         }
 
-        // 가장 기본 후면 렌즈(보통 첫 번째 back 카메라) 선택
-        selectedDeviceId = candidateList[0].deviceId;
-        selectEl.value = selectedDeviceId;
+        androidDeviceId = candidateList[0].deviceId;
+        selectEl.value = androidDeviceId;
       }
 
-      await startScanner();
+      await startAndroidScanner();
     } catch (err) {
       showBanner('카메라 장치 조회 오류: ' + err.message, 'status-warn');
     }
   }
 
-  async function startScanner() {
-    if (isScanning) return;
-    if (!codeReader) {
-      await initZXingScanner();
-      return;
-    }
+  async function startAndroidScanner() {
+    if (isScanning || !androidCodeReader) return;
 
-    const videoEl = document.getElementById('videoPreview');
+    const videoEl = document.getElementById('androidVideoPreview');
     try {
       const constraints = {
-        video: selectedDeviceId 
-          ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        video: androidDeviceId
+          ? { deviceId: { exact: androidDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
           : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
       };
 
-      scannerControls = await codeReader.decodeFromConstraints(constraints, videoEl, (result, err) => {
+      androidControls = await androidCodeReader.decodeFromConstraints(constraints, videoEl, (result, err) => {
         if (result) {
           onScanSuccess(result.getText());
         }
@@ -569,8 +625,8 @@
         if (videoEl.srcObject) {
           const tracks = videoEl.srcObject.getVideoTracks();
           if (tracks && tracks.length > 0) {
-            activeVideoTrack = tracks[0];
-            setupCameraCapabilities();
+            androidVideoTrack = tracks[0];
+            setupAndroidCapabilities();
           }
         }
       }, 500);
@@ -579,18 +635,18 @@
     }
   }
 
-  function changeSelectedCamera(deviceId) {
-    selectedDeviceId = deviceId;
-    stopScanner();
+  function changeAndroidCamera(deviceId) {
+    androidDeviceId = deviceId;
+    stopAndroidScanner();
     setTimeout(() => {
-      startScanner();
+      startAndroidScanner();
     }, 200);
   }
 
-  function setupCameraCapabilities() {
-    if (!activeVideoTrack) return;
+  function setupAndroidCapabilities() {
+    if (!androidVideoTrack) return;
     try {
-      const capabilities = activeVideoTrack.getCapabilities ? activeVideoTrack.getCapabilities() : {};
+      const capabilities = androidVideoTrack.getCapabilities ? androidVideoTrack.getCapabilities() : {};
       const advanced = [];
 
       if (capabilities.focusMode && capabilities.focusMode.includes('continuous')) {
@@ -611,49 +667,34 @@
         document.getElementById('zoomSlider').disabled = true;
       }
 
-      if (advanced.length > 0 && activeVideoTrack.applyConstraints) {
-        activeVideoTrack.applyConstraints({ advanced }).catch(() => {});
+      if (advanced.length > 0 && androidVideoTrack.applyConstraints) {
+        androidVideoTrack.applyConstraints({ advanced }).catch(() => {});
       }
     } catch (e) {}
   }
 
-  // 뷰파인더 터치 시 수동/연속 초점 재트리거
-  function refocusCamera() {
-    if (!activeVideoTrack || !activeVideoTrack.applyConstraints) return;
-    try {
-      const capabilities = activeVideoTrack.getCapabilities ? activeVideoTrack.getCapabilities() : {};
-      if (capabilities.focusMode) {
-        if (capabilities.focusMode.includes('single-shot')) {
-          activeVideoTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(() => {});
-        } else if (capabilities.focusMode.includes('continuous')) {
-          activeVideoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-        }
-      }
-    } catch (e) {}
-  }
-
-  function applyCameraZoom(val) {
+  function applyAndroidZoom(val) {
     const z = Number(val);
     document.getElementById('zoomValText').innerText = z.toFixed(1) + 'x';
-    if (!activeVideoTrack || !activeVideoTrack.applyConstraints) return;
+    if (!androidVideoTrack || !androidVideoTrack.applyConstraints) return;
     try {
-      activeVideoTrack.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+      androidVideoTrack.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
     } catch (e) {}
   }
 
-  function toggleTorch() {
-    if (!activeVideoTrack || !isScanning) {
+  function toggleAndroidTorch() {
+    if (!androidVideoTrack || !isScanning) {
       alert('카메라가 켜진 상태에서만 플래시를 사용할 수 있습니다.');
       return;
     }
     try {
-      const capabilities = activeVideoTrack.getCapabilities ? activeVideoTrack.getCapabilities() : {};
+      const capabilities = androidVideoTrack.getCapabilities ? androidVideoTrack.getCapabilities() : {};
       if (!capabilities.torch) {
-        alert('현재 렌즈 또는 브라우저에서는 웹 플래시를 지원하지 않습니다.');
+        alert('현재 렌즈에서는 웹 플래시를 지원하지 않습니다.');
         return;
       }
       isTorchOn = !isTorchOn;
-      activeVideoTrack.applyConstraints({ advanced: [{ torch: isTorchOn }] }).then(() => {
+      androidVideoTrack.applyConstraints({ advanced: [{ torch: isTorchOn }] }).then(() => {
         const btn = document.getElementById('torchBtn');
         btn.innerText = isTorchOn ? '플래시 끄기' : '플래시';
         btn.style.background = isTorchOn ? '#fef7e0' : '#fff';
@@ -661,14 +702,14 @@
     } catch (e) {}
   }
 
-  function stopScanner() {
-    if (scannerControls) {
-      try { scannerControls.stop(); } catch (e) {}
-      scannerControls = null;
+  function stopAndroidScanner() {
+    if (androidControls) {
+      try { androidControls.stop(); } catch (e) {}
+      androidControls = null;
     }
-    if (activeVideoTrack) {
-      try { activeVideoTrack.stop(); } catch (e) {}
-      activeVideoTrack = null;
+    if (androidVideoTrack) {
+      try { androidVideoTrack.stop(); } catch (e) {}
+      androidVideoTrack = null;
     }
     isScanning = false;
     isTorchOn = false;
@@ -676,93 +717,19 @@
     document.getElementById('camToggleBtn').innerText = '카메라 켜기';
   }
 
+  function startScanner() {
+    if (isIOS) startIOSScanner();
+    else startAndroidScanner();
+  }
+
+  function stopScanner() {
+    if (isIOS) stopIOSScanner();
+    else stopAndroidScanner();
+  }
+
   function toggleCamera() {
     if (isScanning) stopScanner();
     else startScanner();
-  }
-
-  // [개선] 사진 찍어 스캔: 다중 해상도 + 중앙 크롭 + 고대비 보정 후 @zxing/browser로 해독
-  function buildProcessedImageUrl(file, maxDim, highContrast, centerCrop) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        const img = new Image();
-        img.onload = function() {
-          let sx = 0, sy = 0, sw = img.width, sh = img.height;
-          if (centerCrop) {
-            sw = Math.floor(img.width * 0.6);
-            sh = Math.floor(img.height * 0.6);
-            sx = Math.floor((img.width - sw) / 2);
-            sy = Math.floor((img.height - sh) / 2);
-          }
-
-          let dw = sw, dh = sh;
-          if (dw > maxDim || dh > maxDim) {
-            if (dw > dh) {
-              dh = Math.round((dh * maxDim) / dw);
-              dw = maxDim;
-            } else {
-              dw = Math.round((dw * maxDim) / dh);
-              dh = maxDim;
-            }
-          }
-
-          const canvas = document.createElement('canvas');
-          canvas.width = dw;
-          canvas.height = dh;
-          const ctx = canvas.getContext('2d');
-          if (highContrast && ctx.filter !== undefined) {
-            ctx.filter = 'grayscale(100%) contrast(160%)';
-          }
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
-          resolve(canvas.toDataURL('image/png'));
-        };
-        img.onerror = reject;
-        img.src = e.target.result;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
-
-  async function handlePhotoFileScan(event) {
-    const rawFile = event.target.files[0];
-    if (!rawFile) return;
-
-    showBanner('촬영된 고화질 사진에서 바코드를 정밀 판독 중입니다...', 'status-info');
-    try {
-      const imageReader = new ZXingBrowser.BrowserMultiFormatReader(getZXingHints());
-      let decodedText = '';
-
-      // 3단계 정밀 판독 시도: ① 중앙 크롭 고대비 -> ② 전체 1200px 표준 -> ③ 전체 1800px 고해상도
-      const attempts = [
-        { maxDim: 1000, contrast: true, crop: true },
-        { maxDim: 1200, contrast: false, crop: false },
-        { maxDim: 1800, contrast: true, crop: false }
-      ];
-
-      for (const opt of attempts) {
-        try {
-          const dataUrl = await buildProcessedImageUrl(rawFile, opt.maxDim, opt.contrast, opt.crop);
-          const res = await imageReader.decodeFromImageUrl(dataUrl);
-          if (res && res.getText()) {
-            decodedText = res.getText();
-            break;
-          }
-        } catch (e) {}
-      }
-
-      if (decodedText) {
-        if (navigator.vibrate) navigator.vibrate(100);
-        await processScannedBarcode(decodedText);
-      } else {
-        showBanner('사진에서 바코드를 찾지 못했습니다. 상단 [렌즈 변경]을 눌러 초점이 선명한 렌즈로 맞추거나 약품명 검색을 이용해 주세요.', 'status-warn');
-      }
-    } catch (err) {
-      showBanner('이미지 판독 오류: ' + err.message, 'status-warn');
-    } finally {
-      event.target.value = '';
-    }
   }
 
   function onScanSuccess(decodedText) {
