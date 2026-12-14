@@ -501,7 +501,7 @@
     return hints;
   }
 
-  async function initZXingScanner() {
+    async function initZXingScanner() {
     if (!window.ZXingBrowser) {
       showBanner('스캐너 라이브러리 로딩 지연: 페이지를 새로고침해 주세요.', 'status-warn');
       return;
@@ -513,14 +513,19 @@
     });
 
     try {
-      // 사용 가능한 모든 카메라 장치 목록 조회
       const devices = await ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
       const selectEl = document.getElementById('cameraSelect');
 
       if (devices && devices.length > 0) {
-        // 후면 카메라 필터링 (back / environment / camera2 0 등)
         const backCameras = devices.filter(d => /back|rear|environment|후면/i.test(d.label));
         const candidateList = backCameras.length > 0 ? backCameras : devices;
+
+        // 삼성 갤럭시 기기에서 메인 자동초점 렌즈(camera2 0, facing back)를 최우선 정렬
+        candidateList.sort((a, b) => {
+          const aMain = /camera2\s*0|0,\s*facing\s*back/i.test(a.label) ? 0 : 1;
+          const bMain = /camera2\s*0|0,\s*facing\s*back/i.test(b.label) ? 0 : 1;
+          return aMain - bMain;
+        });
 
         selectEl.innerHTML = candidateList.map((cam, idx) => 
           `<option value="${cam.deviceId}">카메라 렌즈 ${idx + 1}: ${cam.label || '후면 카메라 ' + (idx + 1)}</option>`
@@ -530,7 +535,6 @@
           selectEl.classList.remove('hidden');
         }
 
-        // 가장 기본 후면 렌즈(보통 첫 번째 back 카메라) 선택
         selectedDeviceId = candidateList[0].deviceId;
         selectEl.value = selectedDeviceId;
       }
@@ -540,6 +544,7 @@
       showBanner('카메라 장치 조회 오류: ' + err.message, 'status-warn');
     }
   }
+
 
   async function startScanner() {
     if (isScanning) return;
@@ -618,19 +623,42 @@
   }
 
   // 뷰파인더 터치 시 수동/연속 초점 재트리거
-  function refocusCamera() {
+  async function refocusCamera() {
     if (!activeVideoTrack || !activeVideoTrack.applyConstraints) return;
     try {
       const capabilities = activeVideoTrack.getCapabilities ? activeVideoTrack.getCapabilities() : {};
-      if (capabilities.focusMode) {
-        if (capabilities.focusMode.includes('single-shot')) {
-          activeVideoTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(() => {});
-        } else if (capabilities.focusMode.includes('continuous')) {
-          activeVideoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      
+      // 1. 기기가 수동 초점 거리(focusDistance) 제어를 지원하면 근접 초점(약 15cm)으로 강제 이동 후 자동초점 복귀
+      if (capabilities.focusMode && capabilities.focusMode.includes('manual') && capabilities.focusDistance) {
+        const nearDist = Math.min(Math.max(0.15, capabilities.focusDistance.min || 0.1), capabilities.focusDistance.max || 1.0);
+        await activeVideoTrack.applyConstraints({
+          advanced: [{ focusMode: 'manual', focusDistance: nearDist }]
+        });
+        if (capabilities.focusMode.includes('continuous')) {
+          setTimeout(() => {
+            if (activeVideoTrack) {
+              activeVideoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+            }
+          }, 400);
         }
+        showBanner('근접 초점으로 재조정했습니다.', 'status-info');
+        return;
+      }
+
+      // 2. 연속 자동초점(continuous)만 지원하는 기기는 줌 값을 미세 조정해 초점 센서 재작동 유도
+      const currentZoom = Number(document.getElementById('zoomSlider').value) || 1.5;
+      if (capabilities.zoom) {
+        const nudgeZoom = Math.min(currentZoom + 0.05, capabilities.zoom.max || 3);
+        await activeVideoTrack.applyConstraints({ advanced: [{ zoom: nudgeZoom }] });
+        setTimeout(() => {
+          if (activeVideoTrack) {
+            activeVideoTrack.applyConstraints({ advanced: [{ zoom: currentZoom }] }).catch(() => {});
+          }
+        }, 150);
       }
     } catch (e) {}
   }
+
 
   function applyCameraZoom(val) {
     const z = Number(val);
