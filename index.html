@@ -453,22 +453,33 @@
     document.getElementById('manualCodeInput').focus();
   }
 
-  function startScanner() {
+    function startScanner() {
     if (isScanning) return;
     if (!html5QrcodeScanner) {
-      html5QrcodeScanner = new Html5Qrcode("reader");
+      // 안드로이드(Chrome) 내장 고성능 바코드 감지기 우선 사용 설정
+      html5QrcodeScanner = new Html5Qrcode("reader", {
+        useBarCodeDetectorIfSupported: true,
+        formatsToSupport: [
+          Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.DATA_MATRIX,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8
+        ]
+      });
     }
 
     const config = {
-      fps: 10,
-      qrbox: { width: 250, height: 150 },
-      formatsToSupport: [
-        Html5QrcodeSupportedFormats.DATA_MATRIX,
-        Html5QrcodeSupportedFormats.CODE_128,
-        Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8,
-        Html5QrcodeSupportedFormats.QR_CODE
-      ]
+      fps: 15,
+      // 정사각형 QR 및 DataMatrix 인식을 위한 정사각형 가이드 박스
+      qrbox: { width: 220, height: 220 },
+      aspectRatio: 1.0,
+      videoConstraints: {
+        facingMode: "environment",
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        focusMode: "continuous"
+      }
     };
 
     html5QrcodeScanner.start({ facingMode: "environment" }, config, onScanSuccess)
@@ -480,6 +491,7 @@
         showBanner('카메라 오류: ' + err + ' (Chrome에서 카메라 권한을 허용해 주세요)', 'status-warn');
       });
   }
+
 
   function stopScanner() {
     if (!isScanning || !html5QrcodeScanner) return;
